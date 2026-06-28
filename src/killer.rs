@@ -128,7 +128,24 @@ fn send_signal(pid: u32, signal: KillSignal) -> std::result::Result<(), String> 
 
 #[cfg(windows)]
 fn send_signal(pid: u32, _signal: KillSignal) -> std::result::Result<(), String> {
-    Err("Windows kill not yet implemented".into())
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle.is_null() {
+            let err = GetLastError();
+            return Err(format!("failed to open process (error {err})"));
+        }
+        let result = TerminateProcess(handle, 1);
+        CloseHandle(handle);
+        if result != 0 {
+            Ok(())
+        } else {
+            let err = GetLastError();
+            Err(format!("failed to terminate process (error {err})"))
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -140,6 +157,24 @@ fn is_process_alive(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn is_process_alive(_pid: u32) -> bool {
-    false
+fn is_process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            let err = GetLastError();
+            return err == ERROR_ACCESS_DENIED;
+        }
+        let mut exit_code = 0;
+        let success = GetExitCodeProcess(handle, &mut exit_code);
+        CloseHandle(handle);
+        success != 0 && exit_code == STILL_ACTIVE as u32
+    }
 }
+
+
+
